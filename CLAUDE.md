@@ -25,4 +25,4 @@ Backend API for a hangman game. Python 3.12, FastAPI, SQLAlchemy 2 + SQLite, man
 ## Rules
 - Public repo: no secrets, real emails or personal data in code, tests or history. `.env` and `*.db` stay untracked.
 - Don't reintroduce App Engine / Google Cloud dependencies.
-- Default branch is `master`: commit on it and push. No force-push.
+- Default branch is `main`: commit on it and push. No force-push.

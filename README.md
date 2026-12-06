@@ -78,7 +78,7 @@ uv run pytest                                  # tests
 uv run ruff check . ; uv run ruff format --check .   # lint + format check
 uv run ruff format .                           # format
 ```
-Tests cover the pure game rules (letter positions, scoring, statistics, win ratio, new game setup), every API endpoint including win/lose/cancel flows and error codes, the average-attempts cache, and reminder emails with a fake SMTP server. They use an in-memory SQLite database. CI (GitHub Actions) runs lint and tests on every push and pull request to `master`.
+Tests cover the pure game rules (letter positions, scoring, statistics, win ratio, new game setup), every API endpoint including win/lose/cancel flows and error codes, the average-attempts cache, and reminder emails with a fake SMTP server. They use an in-memory SQLite database. CI (GitHub Actions) runs lint and tests on every push and pull request to `main`.
 
 ## Notes
 What was broken: the app only ran on the Python 2.7 App Engine runtime with webapp2, protorpc, Cloud Endpoints v1, NDB, memcache, the task queue and App Engine mail. All of these are shut down, the old `udacity-hangman.appspot.com` deployment is gone, and the code was Python 2 only.
