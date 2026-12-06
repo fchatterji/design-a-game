@@ -1,4 +1,0 @@
-cron:
-- description: Send a reminder email to users who have an incomplete game
-  url: /crons/send_reminder
-  schedule: every 24 hours
