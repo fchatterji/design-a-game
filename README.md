@@ -1,188 +1,96 @@
-# Hangman
+# Hangman API
 
-A backend API for the hangman game, built using Google App Engine, Google cloud endpoints, Google datastore and python 2. It allows users to play game, see rankings, scores and history of previous gamses.
+A backend API for the hangman game: users play games, and can see scores, high scores, rankings and the history of each game.
 
-To access the API, simply visit https://udacity-hangman.appspot.com/_ah/api/explorer and click on hangman API.
+## Status
+Done. Originally a 2017 Udacity Full Stack Nanodegree project on Google App Engine (Python 2); ported in 2026 to Python 3.12 + FastAPI + SQLite so it runs locally again with the same API.
 
-## License information
+## Quick start
+```powershell
+uv sync
+uv run hangman
+```
+The API listens on http://127.0.0.1:8080 and stores data in `hangman.db` (SQLite, created on first run). Interactive API docs are at http://127.0.0.1:8080/docs.
 
-This project is part of the Udacity Full Stack Web Developper nano degree. It is not licensed.
+To change the port, database or email settings, copy `.env.example` to `.env`, edit it, and run `uv run --env-file .env hangman`.
 
-## Setup instructions
+## Usage
+Hangman is a word guessing game. A new game picks a random word from a small list. Each turn you guess a letter (or the whole word); a correct letter is revealed everywhere it appears, a wrong one costs an attempt. You lose when you run out of attempts (9 by default).
 
-Install google app engine and create an account and a new project.
-Install python 2.7.10 on your machine.
+Score per finished game: 10 points for a win plus 5 per attempt remaining; 0 for a loss. Cancelled games get no score.
 
-Clone the github repository.
-Update the value of application in the file `app.yaml` to an app ID that you have registered.
+How to play:
+1. Create a user: `POST /hangman/v1/user?user_name=alice`
+2. Create a game: `POST /hangman/v1/game` with `{"user_name": "alice"}` and keep the returned `urlsafe_key`.
+3. Guess: `PUT /hangman/v1/game/move/{urlsafe_key}` with `{"guess": "a"}`.
+4. Resume with `GET /hangman/v1/game/{urlsafe_key}`, or cancel with `PUT /hangman/v1/game/cancel/{urlsafe_key}`.
 
-Run the application in the Local Development Server with the following `python` command on the command line.
+```powershell
+Invoke-RestMethod -Method Post "http://127.0.0.1:8080/hangman/v1/user?user_name=alice"
+$game = Invoke-RestMethod -Method Post http://127.0.0.1:8080/hangman/v1/game -ContentType application/json -Body '{"user_name": "alice"}'
+Invoke-RestMethod -Method Put "http://127.0.0.1:8080/hangman/v1/game/move/$($game.urlsafe_key)" -ContentType application/json -Body '{"guess": "e"}'
+```
 
-`dev_appserver.py DIR`
+Endpoints (all under `/hangman/v1`):
 
-where DIR is the path to the application folder containing the `app.yaml` file.
+| Name | Method | Path | Input | Returns |
+|---|---|---|---|---|
+| create_user | POST | `/user` | query `user_name`, optional `email` | UserForm; 409 if the name is taken |
+| new_game | POST | `/game` | body `user_name`, optional `attempts` (default 9) | GameForm; 404 if the user doesn't exist |
+| get_game | GET | `/game/{urlsafe_game_key}` | | GameForm |
+| get_game_history | GET | `/game/history/{urlsafe_game_key}` | | GameHistoryForm (list of moves) |
+| cancel_game | PUT | `/game/cancel/{urlsafe_game_key}` | | GameForm; 403 if the game is over |
+| make_move | PUT | `/game/move/{urlsafe_game_key}` | body `guess` | GameForm; 403 if over, 400 for empty, non-letter or already revealed guesses |
+| get_scores | GET | `/scores` | | ScoreForms |
+| get_high_scores | GET | `/highscores` | | ScoreForms, highest first |
+| get_user_scores | GET | `/scores/user/{user_name}` | | ScoreForms; 404 if no such user |
+| get_user_games | GET | `/games/user/{user_name}` | | GameForms of active games; 404 if no such user |
+| get_user_rankings | GET | `/rankings` | | UserForms ranked by wins, then win ratio |
+| get_average_attempts_remaining | GET | `/games/average_attempts` | | StringMessage with the cached average attempts left in active games |
 
-Browse the hangman API by visiting [localhost:8080/_ah/api/explorer](http://localhost:8080/_ah/api/explorer). 
+Unknown game keys return 404, malformed ones 400. Errors have the FastAPI shape `{"detail": "..."}`.
 
- 
-##Game Description:
+Background handlers (were App Engine cron and task queue URLs):
+- `GET /crons/send_reminder` emails each user with an email one reminder per unfinished game. It sends over SMTP when `SMTP_HOST` is set, otherwise it only logs the count. Nothing schedules it any more: call it from Task Scheduler or cron if you want daily reminders.
+- `POST /tasks/cache_average_attempts` refreshes the cached average. It also runs after each new game.
 
-Hangman is a simple word guessing game. At the start of the game, the computer randomly selects a word (from a very small sample subset).
+## Project structure
+```
+hangman/
+  main.py         app factory, cron/task handlers, `hangman` run command
+  api.py          the /hangman/v1 endpoints and the move logic
+  game_logic.py   word list, scoring, user statistics, ending a game
+  game.py         Game table + game forms
+  user.py         User table + user forms
+  score.py        Score table + score forms
+  reminders.py    reminder emails (SMTP or log)
+  db.py           SQLAlchemy engine, tables, session factory
+  cache.py        in-process cache (was memcache)
+  config.py       settings from environment variables
+  utils.py        game lookup by urlsafe key
+tests/            pytest: game rules, every endpoint, reminders
+Design.txt        original design notes (Udacity submission)
+```
 
-Each turn, the user has to guess a letter. If the letter is in the word, it is revealed. If not, the user has to guess again.
+## Development
+```powershell
+uv run pytest                                  # tests
+uv run ruff check . ; uv run ruff format --check .   # lint + format check
+uv run ruff format .                           # format
+```
+Tests cover the pure game rules (letter positions, scoring, statistics, win ratio, new game setup), every API endpoint including win/lose/cancel flows and error codes, the average-attempts cache, and reminder emails with a fake SMTP server. They use an in-memory SQLite database. CI (GitHub Actions) runs lint and tests on every push and pull request to `master`.
 
-If the user hasn't guessed the word in a fixed ampount of attempts(9 by default), he loses the game.
+## Notes
+What was broken: the app only ran on the Python 2.7 App Engine runtime with webapp2, protorpc, Cloud Endpoints v1, NDB, memcache, the task queue and App Engine mail. All of these are shut down, the old `udacity-hangman.appspot.com` deployment is gone, and the code was Python 2 only.
 
-Many different Hangman games can be played by many different Users at any given time. Each game can be retrieved or played by using the path parameter `urlsafe_game_key`.
+What replaced what, and why (smallest local equivalent that keeps the API):
+- Cloud Endpoints + protorpc → FastAPI routes + Pydantic forms. Same paths, methods, parameters and response fields; the prefix moved from `/_ah/api/hangman/v1` to `/hangman/v1`, and the API Explorer is replaced by `/docs`.
+- NDB datastore → SQLAlchemy 2 + SQLite (`DATABASE_URL`). NDB urlsafe keys → opaque 32-character hex game keys.
+- memcache → an in-process cache (the value is lost on restart and repopulates on the next new game).
+- Task queue → a FastAPI background task.
+- App Engine mail + `cron.yaml` → `/crons/send_reminder` with optional SMTP; scheduling is left to the OS.
+- `app.yaml`, `cron.yaml`, `index.yaml` were removed; integer fields are now JSON numbers rather than Endpoints' int64 strings.
 
-After each game, a score is calculated as follows:
-- 10 points for winning the game
-- 5 additionnal points per attempts remaining at the end of the game
-- 0 points if the player loses
+Small fixes made during the port: `make_move` on an unknown game returns 404 instead of crashing, the "Game created" history entry is now saved, the already-tried check uses the lowercased guess, and two messages got their missing spaces back. As in the original, game responses include `secret_word`, and the "already tried" check only catches letters that were revealed.
 
-It is possible to access user rankings, previous games and high scores.
-
-
-##How to play the game
-
-- Create a new user, using the create_user endpoint.
-- Use create_game to create a game. Remember to copy the urlsafe_key property for later use.
-- Use the make_move endpoint to male moves.
-- Use cancel_game to cancel a game in progress. 
-- Use get_game, along with the urlsafe_key, to continue an ongoing game.
-
-
-##Files Included:
- - api.py: Contains endpoints and game playing logic.
- - app.yaml: App configuration.
- - cron.yaml: Cronjob configuration.
- - main.py: Handler for taskqueue handler.
- - models.py: Entity and message definitions including helper methods.
- - utils.py: Helper function for retrieving ndb.Models by urlsafe Key string.
-
-##Endpoints Included:
- - **create_user**
-    - Path: 'user'
-    - Method: POST
-    - Parameters: user_name, email (optional)
-    - Returns: Message confirming creation of the User.
-    - Description: Creates a new User. user_name provided must be unique. Will 
-    raise a ConflictException if a User with that user_name already exists.
-    
- - **new_game**
-    - Path: 'game'
-    - Method: POST
-    - Parameters: user_name, attempts
-    - Returns: GameForm with initial game state.
-    - Description: Creates a new Game. user_name provided must correspond to an
-    existing user - will raise a NotFoundException if not. Also adds a task to a task queue to update the average moves remaining
-    for active games.
-     
- - **get_game**
-    - Path: 'game/{urlsafe_game_key}'
-    - Method: GET
-    - Parameters: urlsafe_game_key
-    - Returns: GameForm with current game state.
-    - Description: Returns the current state of a game.
-
- - **get_game_history**
-    - Path: 'game/history/{urlsafe_game_key}'
-    - Method: GET
-    - Parameters: urlsafe_game_key
-    - Returns: GameHistoryForm with current game history.
-    - Description: Returns the current history of a game.
-
- - **cancel_game**
-    - Path: 'game/cancel/{urlsafe_game_key}'
-    - Method: PUT
-    - Parameters: urlsafe_game_key
-    - Returns: GameForm with current game state and cancellation status.
-    - Description: Cancels a game.
-    
- - **make_move**
-    - Path: 'game/{urlsafe_game_key}'
-    - Method: PUT
-    - Parameters: urlsafe_game_key, guess
-    - Returns: GameForm with new game state.
-    - Description: Accepts a 'guess' and returns the updated state of the game.
-    If this causes a game to end, a corresponding Score entity will be created.
-    
- - **get_scores**
-    - Path: 'scores'
-    - Method: GET
-    - Parameters: None
-    - Returns: ScoreForms.
-    - Description: Returns all Scores in the database (unordered).
-
- - **get_highscores**
-    - Path: 'highscores'
-    - Method: GET
-    - Parameters: None
-    - Returns: ScoreForms.
-    - Description: Returns all Scores in the database, ordered from highest to lowest.
-    
- - **get_user_scores**
-    - Path: 'scores/user/{user_name}'
-    - Method: GET
-    - Parameters: user_name
-    - Returns: ScoreForms. 
-    - Description: Returns all Scores recorded by the provided player (unordered).
-    Will raise a NotFoundException if the User does not exist.
-
- - **get_user_games**
-    - Path: 'games/user/{user_name}'
-    - Method: GET
-    - Parameters: user_name
-    - Returns: GameForms. 
-    - Description: Returns all of the current user's games
-    Will raise a NotFoundException if the User does not exist.
-
- - **get_user_rankings**
-    - Path: 'rankings'
-    - Method: GET
-    - Parameters: none
-    - Returns: UserForms. 
-    - Description: Returns users, ranked by their win/loss ratio
-    
- - **get_active_game_count**
-    - Path: 'games/active'
-    - Method: GET
-    - Parameters: None
-    - Returns: StringMessage
-    - Description: Gets the average number of attempts remaining for all games
-    from a previously cached memcache key.
-
-##Models Included:
- - **User**
-    - Stores unique user_name and (optional) email address.
-    - Stores wins, number of games played, and win ratio
-    
- - **Game**
-    - Stores unique game states. Associated with User model via KeyProperty.
-    
- - **Score**
-    - Records completed games. Associated with Users model via KeyProperty.
-    
-##Forms Included:
- - **GameForm**
-    - Representation of a Game's state (urlsafe_key, attempts_remaining,
-    game_over flag, message, user_name).
- - **GameForms**
-    - Multiple GameForm container.
- - **GameHistoryForm**
-    - representation of a Game's history (urlsafe_key, history).
- - **NewGameForm**
-    - Used to create a new game (user_name, min, max, attempts)
- - **MakeMoveForm**
-    - Inbound make move form (guess).
- - **ScoreForm**
-    - Representation of a completed game's Score (user_name, date, won flag,
-    guesses).
- - **ScoreForms**
-    - Multiple ScoreForm container.
- - **StringMessage**
-    - General purpose String container.
- - **UserForm**
-    - Representation of a user (name, email, games_played, wins, win_ratio).
-  - **UserForms**
-    - Multiple UserForm container.
+Licence: the original README said the project was not licensed; it is now MIT (see `LICENSE`).
